@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P2P CDN · Coordinator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo"></span>P2P CDN <small>Coordinator</small></div>
+  <div class="kpis">
+    <div class="kpi"><span>Aparelhos</span><b id="k-peers">0</b></div>
+    <div class="kpi"><span>Assistindo</span><b id="k-watching">0</b></div>
+    <div class="kpi http"><span>Origem agora</span><b id="k-orate">0 B/s</b></div>
+    <div class="kpi p2p"><span>P2P agora</span><b id="k-prate">0 B/s</b></div>
+    <div class="kpi"><span>Economia da origem</span><b id="k-share">—</b><i class="bar"><i id="k-sharebar"></i></i></div>
+    <div class="kpi"><span>Total origem · P2P</span><b id="k-totals">0 B · 0 B</b></div>
+  </div>
+  <span id="status" class="pill">Conectando…</span>
+</header>
+
+<main>
+  <section class="stage">
+    <canvas id="net"></canvas>
+    <div class="legend">
+      <span><i class="ln http"></i>origem → aparelho (HTTP)</span>
+      <span><i class="ln p2p"></i>aparelho → aparelho (P2P), setas na direção de quem pede</span>
+      <span><i class="ln rtc"></i>conexão WebRTC aberta</span>
+      <span><i class="ln sig"></i>signaling</span>
+    </div>
+    <div class="empty" id="empty">Nenhum aparelho conectado.<br><small>Abra o client em uma TV ou navegador para ele aparecer aqui.</small></div>
+    <div class="tip" id="tip"></div>
+  </section>
+
+  <aside class="side">
+    <div class="panel" id="detail-panel">
+      <h2 id="d-title">Visão geral</h2>
+      <div id="detail" class="detail"><p class="muted">Clique em um aparelho no mapa para ver os detalhes.</p></div>
+    </div>
+    <div class="panel">
+      <div class="row"><h2>Conteúdos</h2><label class="upload">Enviar vídeo<input type="file" id="file"></label></div>
+      <div id="uploadMsg" class="muted small"></div>
+      <div id="contents"></div>
+    </div>
+    <div class="panel grow">
+      <h2>Eventos</h2>
+      <div id="events" class="events"></div>
+    </div>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

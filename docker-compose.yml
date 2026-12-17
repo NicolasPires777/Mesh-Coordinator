@@ -1,0 +1,15 @@
+# Desenvolvimento local. Em produção use deploy/docker-compose.yml.
+services:
+  mesh-coordinator:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - coordinator_data:/app/data
+    environment:
+      ADMIN_USER: admin
+      ADMIN_PASSWORD: ""   # vazio = painel sem senha (só para desenvolvimento)
+
+volumes:
+  coordinator_data:
