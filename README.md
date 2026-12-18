@@ -31,6 +31,8 @@ Os vídeos ficam em `data/` (`/app/data` no container, use um volume).
 | `/admin/` | Basic Auth | painel |
 | `WS /admin/ws` | Basic Auth | tempo real do painel (`snapshot`, `event`, `tick` a cada 1s) |
 | `POST /admin/upload` | Basic Auth | envio de vídeo (multipart, campo `file`) |
+| `GET /admin/api/peer?id=` | Basic Auth | log (últimas 300 linhas) e capacidades de um aparelho, online ou que saiu há até 30 min |
+| `POST /admin/api/cmd?id=&cmd=` | Basic Auth | comando para a TV: `caps-full`, `caps-quick`, `reload` |
 
 Todos os caminhos e redirecionamentos são relativos: funciona atrás de proxy com prefixo
 (ex.: Caddy `handle_path /system/mesh-coord/*`).
@@ -40,5 +42,8 @@ Todos os caminhos e redirecionamentos são relativos: funciona atrás de proxy c
 Mapa 2D com a origem no centro e os aparelhos em volta. Linha azul = origem → aparelho (HTTP);
 linha verde = aparelho → aparelho (P2P), com setas indo para quem pediu; tracejado = WebRTC aberto sem tráfego.
 Passe o mouse num aparelho para ver o que ele recebe e envia; clique para os detalhes (incluindo falhas de conexão P2P).
+Nos detalhes: "Log e capacidades" abre o log da TV e o relatório do que ela suporta (atualiza a cada 2s, com "Copiar tudo"),
+"Rodar teste completo na TV" e "Recarregar app na TV". Aparelhos que saíram ficam em "Saíram recentemente" por 30 min,
+com o log guardado: útil quando o app trava na TV.
 
 O `tick` leva todos os aparelhos a cada segundo: bom até algumas centenas. Para a base inteira, agregue por região/ASN.

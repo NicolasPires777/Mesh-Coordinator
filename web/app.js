@@ -11,7 +11,7 @@
     idle: '#4a5a72', text: '#e6edf8', muted: '#7f90a9', mixed: '#9fd0c0' };
 
   var state = { contents: [], peers: {}, edges: {}, events: [], origin: 0, p2p: 0, rateO: 0, rateP: 0,
-    selected: null, hover: null, connected: false };
+    selected: null, hover: null, connected: false, gone: [], modalId: null, modalData: null };
 
   /* ---------------- util ---------------- */
   function fmt(n) {
@@ -81,9 +81,94 @@
     state.rateO = state.rateO * 0.4 + o * 0.6;
     state.rateP = state.rateP * 0.4 + pp * 0.6;
     state.origin = m.originBytes || state.origin; state.p2p = m.p2pBytes || state.p2p;
+    state.gone = (m.gone || []).sort(function (a, b) { return String(b.left).localeCompare(String(a.left)); });
     layout();
-    renderKpis(); renderContents(); renderDetail();
+    renderKpis(); renderContents(); renderDetail(); renderGone();
   }
+
+  function renderGone() {
+    $('gone-panel').style.display = state.gone.length ? '' : 'none';
+    $('gone').innerHTML = state.gone.map(function (g) {
+      var mins = Math.round((Date.now() - new Date(g.left).getTime()) / 60000);
+      return '<div data-id="' + esc(g.id) + '"><span>' + esc(short(g.id)) + ' · ' + esc(g.addr || '') + '</span><span>há ' + mins + ' min · ' + g.logs + ' linhas</span></div>';
+    }).join('');
+  }
+  $('gone').addEventListener('click', function (e) {
+    var el = e.target.closest('[data-id]');
+    if (el) openModal(el.getAttribute('data-id'));
+  });
+
+  /* ---------------- log e capacidades de um aparelho ---------------- */
+  function openModal(id) {
+    state.modalId = id; state.modalData = null;
+    $('modal').classList.remove('hidden');
+    $('m-title').textContent = 'Aparelho ' + short(id);
+    $('m-caps').innerHTML = $('m-logs').innerHTML = '<p class="muted small">Carregando…</p>';
+    loadModal();
+  }
+  function closeModal() { state.modalId = null; $('modal').classList.add('hidden'); }
+  function loadModal() {
+    var id = state.modalId;
+    if (!id) return;
+    fetch(BASE + '/admin/api/peer?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error(r.status === 404 ? 'aparelho não encontrado (saiu há mais de 30 min?)' : 'HTTP ' + r.status);
+      return r.json();
+    }).then(function (d) {
+      if (state.modalId !== id) return;
+      state.modalData = d;
+      renderModal();
+    }).catch(function (e) { $('m-logs').innerHTML = '<p class="muted small">' + esc(e.message) + '</p>'; });
+  }
+  setInterval(loadModal, 2000);
+
+  function renderModal() {
+    var d = state.modalData;
+    if (!d) return;
+    $('m-state').textContent = d.online ? 'online · ' + (d.addr || '') : 'saiu às ' + new Date(d.left).toLocaleTimeString('pt-BR');
+    $('m-state').className = 'pill' + (d.online ? ' ok' : '');
+    $('m-full').disabled = !d.online;
+    var caps = d.caps;
+    if (!caps || !caps.sections) $('m-caps').innerHTML = '<p class="muted small">A TV ainda não enviou o relatório (o teste rápido roda ~2s após abrir o app).</p>';
+    else {
+      var keep = $('m-caps').scrollTop;
+      $('m-caps').innerHTML = '<p class="muted small" style="margin-bottom:8px">' + (caps.full ? 'Teste completo' : 'Teste rápido') + ' · ' + esc(new Date(caps.at).toLocaleTimeString('pt-BR')) + '</p>' +
+        caps.sections.map(function (s) {
+          return '<div class="csec' + (s.id === 'summary' ? ' csum' : '') + '"><h4>' + esc(s.title) + '</h4>' + (s.items || []).map(function (it) {
+            var ic = it.ok === true ? '<span class="ok">✓</span>' : it.ok === false ? '<span class="no">✗</span>' : '<span class="inf">·</span>';
+            return '<div class="crow">' + ic + '<span class="k">' + esc(it.k) + '</span><span class="v">' + esc(it.v) + (it.note ? '<small>' + esc(it.note) + '</small>' : '') + '</span></div>';
+          }).join('') + '</div>';
+        }).join('');
+      $('m-caps').scrollTop = keep;
+    }
+    var onlyWarn = $('m-warn').checked;
+    var logs = (d.logs || []).filter(function (l) { return !onlyWarn || l.level === 'warn' || l.level === 'error'; }).slice().reverse();
+    $('m-logs').innerHTML = logs.length ? logs.map(function (l) {
+      return '<div class="' + esc(l.level) + '">' + esc(l.t) + '  ' + esc(l.msg) + '</div>';
+    }).join('') : '<p class="muted small">Sem linhas.</p>';
+  }
+  $('m-warn').onchange = renderModal;
+  $('m-close').onclick = closeModal;
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+  $('m-full').onclick = function () {
+    var id = state.modalId;
+    fetch(BASE + '/admin/api/cmd?id=' + encodeURIComponent(id) + '&cmd=caps-full', { method: 'POST' }).then(function (r) {
+      $('m-full').textContent = r.ok ? 'Pedido enviado: aguarde ~10s' : 'Falhou (' + r.status + ')';
+      setTimeout(function () { $('m-full').textContent = 'Rodar teste completo na TV'; }, 6000);
+    });
+  };
+  $('m-copy').onclick = function () {
+    var d = state.modalData;
+    if (!d) return;
+    var txt = 'Aparelho ' + d.id + ' (' + (d.addr || '') + ')\n\n== Capacidades ==\n';
+    ((d.caps && d.caps.sections) || []).forEach(function (s) {
+      txt += '\n[' + s.title + ']\n';
+      (s.items || []).forEach(function (it) { txt += (it.ok === true ? '✓ ' : it.ok === false ? '✗ ' : '· ') + it.k + ': ' + it.v + '\n'; });
+    });
+    txt += '\n== Log ==\n' + (d.logs || []).map(function (l) { return l.t + ' [' + l.level + '] ' + l.msg; }).join('\n');
+    var done = function () { $('m-copy').textContent = 'Copiado!'; setTimeout(function () { $('m-copy').textContent = 'Copiar tudo'; }, 2000); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(done);
+    else { var ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); done(); }
+  };
 
   /* ---------------- painel lateral ---------------- */
   function renderKpis() {
@@ -153,8 +238,20 @@
     rows.push(['Enviou a peers', fmt(s.up)], ['Cache', fmt(s.cache)], ['WebRTC abertos', (s.peers || []).map(short).join(', ') || '—'],
       ['Falhas de conexão P2P', s.rtcFails || 0],
       ['Conteúdos em cache', (p.contents || []).length]);
-    $('detail').innerHTML = html + '<dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd title="' + esc(r[1]) + '">' + esc(r[1]) + '</dd>'; }).join('') + '</dl>';
+    $('detail').innerHTML = html + '<dl>' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd title="' + esc(r[1]) + '">' + esc(r[1]) + '</dd>'; }).join('') + '</dl>' +
+      '<div class="btns"><button data-act="modal">Log e capacidades</button><button data-act="full">Rodar teste completo na TV</button><button data-act="reload">Recarregar app na TV</button></div>';
   }
+
+  $('detail').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-act]'), id = state.selected;
+    if (!b || !id) return;
+    var act = b.getAttribute('data-act');
+    if (act === 'modal') return openModal(id);
+    var cmd = act === 'full' ? 'caps-full' : 'reload';
+    fetch(BASE + '/admin/api/cmd?id=' + encodeURIComponent(id) + '&cmd=' + cmd, { method: 'POST' }).then(function (r) {
+      b.textContent = r.ok ? 'Enviado' : 'Falhou (' + r.status + ')';
+    });
+  });
 
   /* ---------------- upload ---------------- */
   $('file').onchange = function () {

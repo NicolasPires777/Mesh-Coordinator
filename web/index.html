@@ -32,6 +32,21 @@
     </div>
     <div class="empty" id="empty">Nenhum aparelho conectado.<br><small>Abra o client em uma TV ou navegador para ele aparecer aqui.</small></div>
     <div class="tip" id="tip"></div>
+
+    <div class="modal hidden" id="modal">
+      <div class="modal-head">
+        <h2 id="m-title">Aparelho</h2>
+        <span id="m-state" class="pill"></span>
+        <span class="grow"></span>
+        <button id="m-full">Rodar teste completo na TV</button>
+        <button id="m-copy">Copiar tudo</button>
+        <button id="m-close">Fechar (Esc)</button>
+      </div>
+      <div class="modal-body">
+        <div class="m-col"><h3>Capacidades</h3><div id="m-caps" class="m-scroll"></div></div>
+        <div class="m-col"><div class="row"><h3>Log</h3><label class="small muted"><input type="checkbox" id="m-warn"> só avisos e erros</label></div><div id="m-logs" class="m-scroll mono"></div></div>
+      </div>
+    </div>
   </section>
 
   <aside class="side">
@@ -43,6 +58,10 @@
       <div class="row"><h2>Conteúdos</h2><label class="upload">Enviar vídeo<input type="file" id="file"></label></div>
       <div id="uploadMsg" class="muted small"></div>
       <div id="contents"></div>
+    </div>
+    <div class="panel" id="gone-panel" style="display:none">
+      <h2>Saíram recentemente</h2>
+      <div id="gone" class="gone"></div>
     </div>
     <div class="panel grow">
       <h2>Eventos</h2>

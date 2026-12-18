@@ -52,7 +52,63 @@ type Peer struct {
 	Status   map[string]any // último status enviado pelo client (o que assiste, buffer, peers abertos...)
 	Since    time.Time
 	Addr     string
+	Caps     any   // relatório de capacidades da TV
+	Logs     []any // últimas linhas de log da TV
 	mu       sync.Mutex
+}
+
+const maxPeerLogs = 300
+
+// gonePeer: aparelho que desconectou, guardado por 30 min para ver o log (ex.: o app travou na TV).
+type gonePeer struct {
+	ID     string         `json:"id"`
+	Addr   string         `json:"addr"`
+	Since  time.Time      `json:"since"`
+	Left   time.Time      `json:"left"`
+	Status map[string]any `json:"status"`
+	Caps   any            `json:"caps"`
+	Logs   []any          `json:"logs"`
+}
+
+var (
+	goneMu sync.Mutex
+	gone   = map[string]*gonePeer{}
+)
+
+func rememberGone(p *Peer) {
+	p.mu.Lock()
+	g := &gonePeer{ID: p.ID, Addr: p.Addr, Since: p.Since, Left: time.Now(), Status: p.Status, Caps: p.Caps, Logs: append([]any(nil), p.Logs...)}
+	p.mu.Unlock()
+	goneMu.Lock()
+	defer goneMu.Unlock()
+	gone[p.ID] = g
+	for id, x := range gone { // limpa os antigos e limita a 50
+		if time.Since(x.Left) > 30*time.Minute {
+			delete(gone, id)
+		}
+	}
+	for len(gone) > 50 {
+		var oldest *gonePeer
+		for _, x := range gone {
+			if oldest == nil || x.Left.Before(oldest.Left) {
+				oldest = x
+			}
+		}
+		delete(gone, oldest.ID)
+	}
+}
+
+func goneList() []map[string]any {
+	goneMu.Lock()
+	defer goneMu.Unlock()
+	out := make([]map[string]any, 0, len(gone))
+	for _, g := range gone {
+		if time.Since(g.Left) > 30*time.Minute {
+			continue
+		}
+		out = append(out, map[string]any{"id": g.ID, "addr": g.Addr, "left": g.Left, "logs": len(g.Logs)})
+	}
+	return out
 }
 
 type Hub struct {
@@ -179,7 +235,7 @@ func (h *Hub) tick() {
 	}
 	origin, p2p := h.originBytes, h.p2pBytes
 	h.mu.RUnlock()
-	h.broadcast(map[string]any{"type": "tick", "at": time.Now(), "flows": flows, "peers": peers, "originBytes": origin, "p2pBytes": p2p})
+	h.broadcast(map[string]any{"type": "tick", "at": time.Now(), "flows": flows, "peers": peers, "gone": goneList(), "originBytes": origin, "p2pBytes": p2p})
 }
 
 // recordBytes soma no total na hora e agenda o evento agregado.
@@ -253,6 +309,8 @@ func main() {
 	http.Handle("/admin/", adminAuth(http.StripPrefix("/admin/", http.FileServer(http.Dir("web")))))
 	http.Handle("/admin/ws", adminAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { wsHandler(w, r, "admin") })))
 	http.Handle("/admin/upload", adminAuth(http.HandlerFunc(uploadHandler)))
+	http.Handle("/admin/api/peer", adminAuth(http.HandlerFunc(peerInfoHandler)))
+	http.Handle("/admin/api/cmd", adminAuth(http.HandlerFunc(peerCmdHandler)))
 	// Usado pelas TVs: público
 	http.Handle("/api/contents", cors(http.HandlerFunc(contentsHandler)))
 	http.Handle("/api/download/", cors(http.HandlerFunc(downloadHandler)))
@@ -266,6 +324,56 @@ func main() {
 	}
 	log.Printf("Coordinator ouvindo em %s", addr)
 	log.Fatal(http.ListenAndServe(addr, nil))
+}
+
+// peerInfoHandler: log e capacidades de um aparelho (conectado ou que saiu há pouco).
+func peerInfoHandler(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	hub.mu.RLock()
+	p := hub.peers[id]
+	hub.mu.RUnlock()
+	if p != nil {
+		p.mu.Lock()
+		out := map[string]any{"id": p.ID, "online": true, "addr": p.Addr, "since": p.Since, "status": p.Status, "caps": p.Caps, "logs": p.Logs}
+		_ = json.NewEncoder(w).Encode(out)
+		p.mu.Unlock()
+		return
+	}
+	goneMu.Lock()
+	g := gone[id]
+	goneMu.Unlock()
+	if g == nil {
+		http.Error(w, `{"error":"aparelho não encontrado"}`, http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"id": g.ID, "online": false, "addr": g.Addr, "since": g.Since, "left": g.Left, "status": g.Status, "caps": g.Caps, "logs": g.Logs})
+}
+
+// peerCmdHandler: manda um comando para a TV (caps-full, caps-quick, reload).
+func peerCmdHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	id, cmd := r.URL.Query().Get("id"), r.URL.Query().Get("cmd")
+	if cmd != "caps-full" && cmd != "caps-quick" && cmd != "reload" {
+		http.Error(w, "comando inválido", http.StatusBadRequest)
+		return
+	}
+	hub.mu.RLock()
+	p := hub.peers[id]
+	hub.mu.RUnlock()
+	if p == nil {
+		http.Error(w, "aparelho offline", http.StatusNotFound)
+		return
+	}
+	if err := p.Conn.send(map[string]any{"type": "cmd", "cmd": cmd}); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // relRedirect usa Location relativo (http.Redirect transformaria em caminho absoluto e
@@ -494,6 +602,12 @@ func wsHandler(w http.ResponseWriter, r *http.Request, want string) {
 		return
 	}
 	p := &Peer{ID: id, Conn: conn, Contents: map[string]bool{}, Since: time.Now(), Addr: clientIP(r)}
+	goneMu.Lock()
+	if g := gone[id]; g != nil {
+		p.Logs, p.Caps = g.Logs, g.Caps
+		delete(gone, id)
+	}
+	goneMu.Unlock()
 	hub.mu.Lock()
 	old := hub.peers[id]
 	hub.peers[id] = p
@@ -503,10 +617,14 @@ func wsHandler(w http.ResponseWriter, r *http.Request, want string) {
 	}
 	defer func() {
 		hub.mu.Lock()
-		if hub.peers[id] == p {
+		current := hub.peers[id] == p
+		if current {
 			delete(hub.peers, id)
 		}
 		hub.mu.Unlock()
+		if current {
+			rememberGone(p)
+		}
 		hub.addEvent(map[string]any{"at": time.Now(), "transport": "SYSTEM", "message": "peer disconnected: " + id})
 		broadcastPeers()
 	}()
@@ -556,6 +674,18 @@ func wsHandler(w http.ResponseWriter, r *http.Request, want string) {
 			st, _ := msg["status"].(map[string]any)
 			p.mu.Lock()
 			p.Status = st
+			p.mu.Unlock()
+		case "caps":
+			p.mu.Lock()
+			p.Caps = msg["report"]
+			p.mu.Unlock()
+		case "log":
+			lines, _ := msg["lines"].([]any)
+			p.mu.Lock()
+			p.Logs = append(p.Logs, lines...)
+			if len(p.Logs) > maxPeerLogs {
+				p.Logs = append([]any(nil), p.Logs[len(p.Logs)-maxPeerLogs:]...)
+			}
 			p.mu.Unlock()
 		}
 	}
